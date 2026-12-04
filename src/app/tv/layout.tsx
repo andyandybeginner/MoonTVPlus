@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 
 import TVRemoteReceiver from '@/components/tv/TVRemoteReceiver';
+import TVTizenKeyBridge from '@/components/tv/TVTizenKeyBridge';
 import { isTVModeEnabled } from '@/lib/tv-mode';
 
 export const metadata = {
@@ -17,6 +18,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <>
       {children}
       <TVRemoteReceiver />
+      <TVTizenKeyBridge />
     </>
   );
 }
