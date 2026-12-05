@@ -20,23 +20,49 @@
 
 ## 打包和安装
 
-需要 [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download)（含 TV Extensions 和 Samsung Certificate Extension），电脑和电视在同一局域网。
+已在 2024 款 DU7000（Tizen 9.0）上实际安装通过。需要 [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download)，电脑和电视在同一局域网。
 
-1. 电视开启开发者模式：打开 Apps，用遥控器输入 `12345`，打开 Developer mode 并填入电脑的 IP，然后重启电视。
-2. 在 Tizen Studio 的 Device Manager 里用电视 IP 连接电视。
-3. 在 Certificate Manager 里创建 Samsung 证书（需要三星账号；Distributor 证书里要包含这台电视的 DUID）。
-4. 打包并安装：
+### 1. 准备 Tizen Studio
 
-```bash
-cd apps/tizen-tv
-tizen package -t wgt -s <证书 profile 名> -- .
-tizen install -n "MoonTV Plus.wgt" -t <设备名>
-```
+在 **Tools → Package Manager** 里确认：
 
-也可以在 Tizen Studio 里用 File → Import → Tizen Project 导入本目录，右键 Run As → Tizen Web Application。
+- **Extension SDK** 标签页装有 **Samsung Certificate Extension** 和任意一个版本的 **TV Extensions**。TV Extensions 的版本不必和电视一致，应用的最低系统要求由 `config.xml` 决定。
+- 有可用更新时先全部更新。旧版证书管理器申请三星证书时会报 `Please check your proxy setting`，这个报错和代理无关，更新后即可解决。
+
+### 2. 电视开启开发者模式
+
+1. 打开电视的 **Apps**（应用程序）页面，滚动到最底部进入 **应用程序设置**。
+2. 在这个页面输入 `12345`。遥控器没有数字键时，按 **123** 键调出屏幕数字条。2024 款及之后的机型在 Apps 首页输入不会生效。
+3. 弹窗里打开 **Developer mode**，**Host PC IP** 填电脑的内网 IP，然后长按电源键重启电视。
+
+### 3. 连接电视
+
+**Tools → Device Manager → Remote Device Manager → +**，填电视 IP，端口 `26101`，打开连接开关。
+
+### 4. 创建证书
+
+**Tools → Certificate Manager → +**：
+
+1. 证书类型选 **Samsung**（不是 Tizen），设备类型选 **TV**。
+2. 新建 Author 证书，过程中需要登录三星账号。
+3. 新建 Distributor 证书，Privilege 选 **Public**。电视已连接时 DUID 会自动填入。
+4. 完成后确认新 Profile 前面有对勾。
+
+证书有效期约一年，过期后需要重新创建并重新安装应用。记下两个证书密码，并备份 `SamsungCertificate` 目录。
+
+### 5. 安装
+
+本目录只包含应用文件，没有 Tizen Studio 的工程描述文件，不能用 Import 直接导入。
+
+1. **File → New → Tizen Project → Template → TV → Web Application → Basic Project**，新建一个空工程。
+2. 在工程目录里删除模板自带的 `index.html`、`config.xml` 和 `css`、`js`、`images` 文件夹，保留以点开头的文件。
+3. 把本目录的 `config.xml`、`index.html`、`main.js`、`config.js`、`style.css`、`icon.png` 复制进去，在 Tizen Studio 里对工程执行 **Refresh**。
+4. 右键工程 → **Run As → Tizen Web Application**。
+
+Tizen Studio 的代码检查器可能对 `AbortController`、CSS 的 `gap` 和 `inset` 给出提示，这些是检查器规则较旧导致的，不影响打包和运行。
 
 ## 说明
 
 - `config.xml` 允许跳转到任意地址，并允许 HTTP 明文访问，因为服务端通常是局域网 IP。
-- 通过开发者模式安装的应用使用开发证书，证书过期后需要重新签名安装。
+- 电视自带浏览器会把方向键用于移动鼠标指针，页面收不到按键，所以需要以应用方式安装才能用遥控器导航。
 - 图标 `icon.png` 来自 `public/logo.png`。
