@@ -43,8 +43,12 @@
 
   function normalizeBaseUrl(value) {
     var url = (value || '').trim().replace(/\/+$/, '');
-    if (!url) return '';
-    if (!/^https?:\/\//i.test(url)) url = 'http://' + url;
+    if (!url) {
+      return '';
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      url = 'http://' + url;
+    }
     return url.replace(/\/tv$/i, '');
   }
 
@@ -109,14 +113,19 @@
 
   document.addEventListener('keydown', function (event) {
     if (setup.classList.contains('hidden')) {
-      if (event.keyCode === KEY_BACK) exitApp();
+      if (event.keyCode === KEY_BACK) {
+        exitApp();
+      }
       return;
     }
     switch (event.keyCode) {
       case KEY_BACK:
         event.preventDefault();
-        if (document.activeElement === input) connectButton.focus();
-        else exitApp();
+        if (document.activeElement === input) {
+          connectButton.focus();
+        } else {
+          exitApp();
+        }
         break;
       case 38: // 上
         event.preventDefault();
@@ -124,7 +133,9 @@
         break;
       case 40: // 下
         event.preventDefault();
-        if (document.activeElement === input) connectButton.focus();
+        if (document.activeElement === input) {
+          connectButton.focus();
+        }
         break;
       case 37: // 左
       case 39: // 右
@@ -154,6 +165,9 @@
   var saved =
     localStorage.getItem(STORAGE_KEY) ||
     normalizeBaseUrl(window.MOONTV_DEFAULT_BASE_URL);
-  if (saved) connect(saved);
-  else showSetup('');
+  if (saved) {
+    connect(saved);
+  } else {
+    showSetup('');
+  }
 })();
