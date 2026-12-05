@@ -1,0 +1,195 @@
+name: Fork - sync upstream & build image
+
+# 每天把上游 main 合并到本仓库 main（只在构建机上合并，不回推），
+# 有变化时构建多架构镜像并推送到 ghcr.io/<本仓库 owner>/moontvplus。
+# 合并有冲突时任务失败，需要手动处理后再运行。
+
+on:
+  schedule:
+    - cron: '17 19 * * *'
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '即使没有变化也重新构建'
+        type: boolean
+        default: false
+
+concurrency:
+  group: fork-sync-build
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  UPSTREAM_REPO: https://github.com/mtvpls/MoonTVPlus.git
+  UPSTREAM_BRANCH: main
+
+jobs:
+  prepare:
+    # 只在 fork 里运行，避免这个文件被合并回上游后在上游执行
+    if: github.repository_owner != 'mtvpls'
+    runs-on: ubuntu-latest
+    outputs:
+      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
+      tree: ${{ steps.merge.outputs.tree }}
+      version: ${{ steps.merge.outputs.version }}
+      image: ${{ steps.merge.outputs.image }}
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM_REPO" "$UPSTREAM_BRANCH"
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          if ! git merge --no-edit "$upstream_sha"; then
+            echo "::error::上游更新与本仓库的改动有冲突，请在本地合并 mtvpls/MoonTVPlus 的 main 并解决冲突后推送。"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "upstream_sha=$upstream_sha"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+            echo "version=v$(tr -d '[:space:]' < VERSION.txt)"
+            echo "image=ghcr.io/$owner/moontvplus"
+          } >> "$GITHUB_OUTPUT"
+
+      # 以合并后的源码树为标记，内容没变就不重复构建
+      - name: Check previous build
+        id: marker
+        uses: actions/cache/restore@v4
+        with:
+          path: .build-marker
+          key: fork-build-${{ steps.merge.outputs.tree }}
+          lookup-only: true
+
+      - name: Decide
+        id: decide
+        run: |
+          if [ "${{ steps.marker.outputs.cache-hit }}" = "true" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "没有变化，跳过构建" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "构建 ${{ steps.merge.outputs.version }}（上游 ${{ steps.merge.outputs.upstream_sha }}）" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            os: ubuntu-latest
+            name: amd64
+          - platform: linux/arm64
+            os: ubuntu-24.04-arm
+            name: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # 合并 prepare 记录的同一个上游提交，保证两个架构构建的是同一份源码
+      - name: Merge upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM_REPO" "${{ needs.prepare.outputs.upstream_sha }}"
+          git merge --no-edit FETCH_HEAD
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ needs.prepare.outputs.tree }}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.upstream_sha }}
+          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-digests-${{ matrix.name }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [ prepare, build ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: fork-digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create \
+            -t "${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.version }}" \
+            -t "${{ needs.prepare.outputs.image }}:latest" \
+            $(printf '${{ needs.prepare.outputs.image }}@sha256:%s ' *)
+
+      - name: Write build marker
+        run: echo "${{ needs.prepare.outputs.upstream_sha }}" > .build-marker
+
+      - name: Save build marker
+        uses: actions/cache/save@v4
+        with:
+          path: .build-marker
+          key: fork-build-${{ needs.prepare.outputs.tree }}
+
+      - name: Summary
+        run: |
+          echo "已推送 ${{ needs.prepare.outputs.image }}:latest 和 :${{ needs.prepare.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"

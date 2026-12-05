@@ -42,6 +42,7 @@ function getDeviceId() {
 
 function getDeviceName() {
   const ua = navigator.userAgent;
+  if (/Tizen/i.test(ua)) return 'Samsung TV';
   if (/Android/i.test(ua)) return 'Android TV Web';
   if (/Windows/i.test(ua)) return 'Windows TV Web';
   if (/Macintosh|Mac OS/i.test(ua)) return 'Mac TV Web';

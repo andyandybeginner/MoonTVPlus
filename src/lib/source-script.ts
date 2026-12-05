@@ -12,6 +12,20 @@ const DEFAULT_TIMEOUT_MS = 20000;
 // eslint-disable-next-line no-eval
 const _nodeRequire = eval('require') as NodeRequire;
 
+const SOURCE_SCRIPT_DISABLED_MESSAGE =
+  '脚本源功能已关闭（ENABLE_SOURCE_SCRIPT=false）';
+
+/** 脚本源会在服务端执行任意 JS，可通过 ENABLE_SOURCE_SCRIPT=false 整体关闭 */
+export function isSourceScriptEnabled() {
+  return process.env.ENABLE_SOURCE_SCRIPT !== 'false';
+}
+
+function assertSourceScriptEnabled() {
+  if (!isSourceScriptEnabled()) {
+    throw new Error(SOURCE_SCRIPT_DISABLED_MESSAGE);
+  }
+}
+
 // ---- 内存缓存 ----
 let _registryCache: { data: SourceScriptRegistry; ts: number } | null = null;
 const REGISTRY_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
@@ -292,6 +306,8 @@ function createUtils() {
 }
 
 function createScriptFactory(code: string) {
+  // 所有脚本的编译都经过这里，关闭后任何脚本代码都不会被执行
+  assertSourceScriptEnabled();
   return new Function(
     'require',
     `"use strict";\n${code}`
@@ -489,6 +505,7 @@ export async function executeSavedSourceScript(input: {
 }
 
 export async function listEnabledSourceScripts(): Promise<PublicSourceScriptSummary[]> {
+  if (!isSourceScriptEnabled()) return [];
   const registry = await loadRegistry();
   return registry.items
     .filter((item) => item.enabled)
@@ -521,6 +538,7 @@ export async function saveSourceScript(input: {
   code: string;
   enabled?: boolean;
 }) {
+  assertSourceScriptEnabled();
   assertScriptKey(input.key);
 
   const registry = await loadRegistry();
@@ -563,6 +581,7 @@ export async function saveSourceScript(input: {
 }
 
 export async function importSourceScripts(items: SourceScriptImportItem[]) {
+  assertSourceScriptEnabled();
   const registry = await loadRegistry();
   const now = Date.now();
   const imported: SourceScriptRecord[] = [];
