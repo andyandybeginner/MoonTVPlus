@@ -1,0 +1,248 @@
+name: Fork - build TV apps & publish release
+
+# 手动运行：合并上游 main（只在构建机上，不回推），打包四个 Android TV APK
+# 和一个 Tizen 壳源文件压缩包，发布到本仓库的 Release（标签 tv-apps，每次覆盖）。
+# APK 是 debug 签名，每次构建签名不同：电视上装新版前要先卸载旧版。
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: '服务端地址，不带 /tv'
+        required: true
+        default: 'http://192.168.50.207:38080'
+        type: string
+      app_name:
+        description: 'Android TV 应用名称'
+        required: true
+        default: 'MoonTVPlus TV'
+        type: string
+
+concurrency:
+  group: fork-tv-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPO: https://github.com/mtvpls/MoonTVPlus.git
+  UPSTREAM_BRANCH: main
+  RELEASE_TAG: tv-apps
+
+jobs:
+  prepare:
+    # 只在 fork 里运行
+    if: github.repository_owner != 'mtvpls'
+    runs-on: ubuntu-latest
+    outputs:
+      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
+      tree: ${{ steps.merge.outputs.tree }}
+      version: ${{ steps.merge.outputs.version }}
+      base_url: ${{ steps.url.outputs.base_url }}
+    steps:
+      - name: Check base URL
+        id: url
+        env:
+          RAW_BASE_URL: ${{ inputs.base_url }}
+        run: |
+          base_url="${RAW_BASE_URL%/}"
+          if ! printf '%s' "$base_url" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]+)?$'; then
+            echo "::error::服务端地址格式不对，应类似 http://192.168.1.10:3000（不带 /tv，不带路径）"
+            exit 1
+          fi
+          echo "base_url=$base_url" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM_REPO" "$UPSTREAM_BRANCH"
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          if ! git merge --no-edit "$upstream_sha"; then
+            echo "::error::上游更新与本仓库的改动有冲突，请先解决冲突后再运行。"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          {
+            echo "upstream_sha=$upstream_sha"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+            echo "version=$(tr -d '[:space:]' < VERSION.txt)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Tizen 安装包必须用绑定电视的三星证书签名，这里只打包源文件，
+      # 下载后按 apps/tizen-tv/README.md 用 Tizen Studio 安装。
+      - name: Pack Tizen shell sources
+        env:
+          BASE_URL: ${{ steps.url.outputs.base_url }}
+        run: |
+          mkdir -p /tmp/tizen/moontvplus-tizen-tv
+          cd apps/tizen-tv
+          cp config.xml index.html main.js style.css icon.png README.md /tmp/tizen/moontvplus-tizen-tv/
+          printf "// 服务端地址（不带 /tv），由发布流程写入\nwindow.MOONTV_DEFAULT_BASE_URL = '%s';\n" "$BASE_URL" \
+            > /tmp/tizen/moontvplus-tizen-tv/config.js
+          cd /tmp/tizen
+          zip -r moontvplus-tizen-tv-source.zip moontvplus-tizen-tv
+
+      - name: Upload Tizen archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-tv-tizen
+          path: /tmp/tizen/moontvplus-tizen-tv-source.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    name: Build APK (${{ matrix.label }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - flavor: webview
+            flavor_task: Webview
+            min_sdk: '23'
+            label: webview-android6plus
+          - flavor: webview
+            flavor_task: Webview
+            min_sdk: '21'
+            label: webview-android5plus
+          - flavor: gecko
+            flavor_task: Gecko
+            min_sdk: '23'
+            label: geckoview-android6plus
+          - flavor: gecko
+            flavor_task: Gecko
+            min_sdk: '21'
+            label: geckoview-android5plus
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # 合并 prepare 记录的同一个上游提交，保证各个包来自同一份源码
+      - name: Merge upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM_REPO" "${{ needs.prepare.outputs.upstream_sha }}"
+          git merge --no-edit FETCH_HEAD
+          test "$(git rev-parse 'HEAD^{tree}')" = "${{ needs.prepare.outputs.tree }}"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Prepare icon
+        run: cp public/logo.png apps/android-tv/app/src/main/res/drawable/logo.png
+
+      - name: Build APK
+        working-directory: apps/android-tv
+        env:
+          BASE_URL: ${{ needs.prepare.outputs.base_url }}
+          APP_NAME: ${{ inputs.app_name }}
+          VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          VERSION_CODE: ${{ github.run_number }}
+          MIN_SDK: ${{ matrix.min_sdk }}
+        run: |
+          # 依赖下载偶尔被仓库限流，失败时重试
+          for attempt in 1 2 3; do
+            if gradle assemble${{ matrix.flavor_task }}Debug \
+              -PBASE_URL="$BASE_URL" \
+              -PAPP_NAME="$APP_NAME" \
+              -PVERSION_NAME="$VERSION_NAME" \
+              -PVERSION_CODE="$VERSION_CODE" \
+              -PMIN_SDK="$MIN_SDK"; then
+              exit 0
+            fi
+            echo "第 $attempt 次构建失败，60 秒后重试"
+            sleep 60
+          done
+          exit 1
+
+      - name: Collect APK
+        run: |
+          mkdir -p /tmp/apk
+          cp "apps/android-tv/app/build/outputs/apk/${{ matrix.flavor }}/debug/app-${{ matrix.flavor }}-debug.apk" \
+            "/tmp/apk/moontvplus-tv-${{ matrix.label }}.apk"
+          ls -lh /tmp/apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-tv-apk-${{ matrix.label }}
+          path: /tmp/apk/*.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: [ prepare, build ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download files
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/release
+          pattern: fork-tv-*
+          merge-multiple: true
+
+      - name: Write release notes
+        env:
+          BASE_URL: ${{ needs.prepare.outputs.base_url }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cat > /tmp/notes.md <<EOF
+          电视端安装文件，对应 MoonTVPlus $VERSION，服务端地址 \`$BASE_URL\`。
+
+          | 文件 | 用途 |
+          |---|---|
+          | \`moontvplus-tv-webview-android6plus.apk\` | Android TV / 小米电视，先装这个 |
+          | \`moontvplus-tv-webview-android5plus.apk\` | 电视系统是 Android 5 时用 |
+          | \`moontvplus-tv-geckoview-android6plus.apk\` | 上面的版本白屏或页面错乱时用（自带浏览器内核，体积大） |
+          | \`moontvplus-tv-geckoview-android5plus.apk\` | 同上，电视系统是 Android 5 时用 |
+          | \`moontvplus-tizen-tv-source.zip\` | 三星 Tizen 电视壳的源文件，需用 Tizen Studio 和自己的三星证书安装 |
+
+          APK 是 debug 签名，每次构建签名不同：装新版前先在电视上卸载旧版。
+          EOF
+
+      # 固定标签，每次覆盖，下载地址不变
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release delete "$RELEASE_TAG" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$RELEASE_TAG" /tmp/release/* \
+            --target "$GITHUB_SHA" \
+            --title "TV 安装文件（$VERSION）" \
+            --notes-file /tmp/notes.md
+          echo "已发布：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
