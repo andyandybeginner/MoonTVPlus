@@ -12,6 +12,7 @@ const PROBE_SCRIPT = `(function(){
     var ua = navigator.userAgent || '';
     var m = /(Chrome|Firefox)\\/(\\d+)/.exec(ua);
     var box = document.createElement('div');
+    box.id = 'moontv-tv-compat-notice';
     box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;'
       + 'padding:16px 24px;background:#7f1d1d;color:#fff;font-size:22px;line-height:1.5;'
       + 'word-break:break-all;';
@@ -30,6 +31,8 @@ export default function TVCompatNotice() {
   useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).__MOONTV_TV_READY = true;
+    // 脚本只是启动得慢时，提示可能已经显示出来，这里把它撤掉
+    document.getElementById('moontv-tv-compat-notice')?.remove();
   }, []);
 
   return <script dangerouslySetInnerHTML={{ __html: PROBE_SCRIPT }} />;
