@@ -44,6 +44,9 @@ const createNextConfig = (phase) => {
 
   reactStrictMode: false,
   swcMinify: true,
+  // tailwind-merge 发布的是未降级的新语法（?.），旧电视的系统 WebView 解析不了，
+  // 会导致所有 /tv 页面脚本无法运行。交给 Next 按默认浏览器目标转译。
+  transpilePackages: ['tailwind-merge'],
   ...(lowMemory ? {
     onDemandEntries: { maxInactiveAge: 30_000, pagesBufferLength: 1 },
   } : {}),
