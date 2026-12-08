@@ -122,6 +122,22 @@ const createNextConfig = (phase) => {
     }
 
     if (!isServer) {
+      // 旧电视 WebView（Chrome 66 等）缺少 globalThis，Next 自己的代码一启动就报错。
+      // 把补丁插到客户端入口 main-app 的最前面，保证它先于其他代码执行。
+      const legacyPolyfills = path.join(__dirname, 'src', 'lib', 'legacy-polyfills.js');
+      const originalEntry = config.entry;
+      config.entry = async () => {
+        const entries = await originalEntry();
+        const mainApp = entries['main-app'];
+        const list = Array.isArray(mainApp) ? mainApp : mainApp?.import;
+        if (Array.isArray(list) && !list.includes(legacyPolyfills)) {
+          list.unshift(legacyPolyfills);
+        }
+        return entries;
+      };
+    }
+
+    if (!isServer) {
       // libbitsub（PGS 位图字幕渲染器）不经 webpack 打包：其 wasm 胶水（pkg/libbitsub.js）
       // 是纯 ESM，被 new URL() 引用时 webpack 会原样输出为静态资源，Next 的 swc 压缩器
       // 按 script 模式解析会报 "export cannot be used outside of module code"。
