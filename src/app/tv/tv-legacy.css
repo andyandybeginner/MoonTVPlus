@@ -17,3 +17,35 @@ button {
 [hidden] {
   display: none;
 }
+
+/*
+ * min()/max()/clamp() 要 Chrome 79+，dvh 要 Chrome 108+。旧内核会丢掉整条声明，
+ * 例如播放页选集面板失去宽度限制，被最宽的一行撑到两千多像素、大半跑出屏幕。
+ * 只在不支持时生效，用 class 子串匹配对应的 Tailwind 任意值类，不改页面代码。
+ */
+@supports not (width: min(1px, 2px)) {
+  [class*='w-[min(640px,'] {
+    width: 640px;
+    max-width: calc(100vw - 48px);
+  }
+
+  [class*='w-[min(760px,'] {
+    width: 760px;
+    max-width: calc(100vw - 48px);
+  }
+
+  [class*='w-[min(800px,'] {
+    width: 800px;
+    max-width: 100vw;
+  }
+
+  [class*='text-[clamp(2.5rem,'] {
+    font-size: 5.5vw;
+  }
+}
+
+@supports not (height: 100dvh) {
+  [class*='max-h-[calc(100dvh-48px)]'] {
+    max-height: calc(100vh - 48px);
+  }
+}
