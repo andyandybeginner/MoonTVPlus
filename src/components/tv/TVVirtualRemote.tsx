@@ -231,6 +231,104 @@ function moveHorizontalRowFocus(
   return true;
 }
 
+// 找到真正负责滚动的祖先元素。全局样式让 html/body 都是 height:100% 且
+// overflow-x:hidden，所以电视页面实际是 body 在滚动，window.scrollBy 不起作用。
+function getScrollContainer(element: HTMLElement, axis: 'x' | 'y') {
+  let current = element.parentElement;
+  while (current && current !== document.documentElement) {
+    const style = window.getComputedStyle(current);
+    const overflow = axis === 'y' ? style.overflowY : style.overflowX;
+    const scrollable =
+      axis === 'y'
+        ? current.scrollHeight > current.clientHeight + 1
+        : current.scrollWidth > current.clientWidth + 1;
+    if (/(auto|scroll)/.test(overflow) && scrollable) return current;
+    current = current.parentElement;
+  }
+  if (axis === 'x') return null;
+  return (document.scrollingElement as HTMLElement | null) ||
+    document.documentElement;
+}
+
+function scrollContainerBy(
+  container: HTMLElement,
+  axis: 'x' | 'y',
+  delta: number
+) {
+  if (Math.abs(delta) < 1) return;
+  // 旧电视内核（如 Chrome 66）上 scrollIntoView 和平滑滚动对 body 不起作用，
+  // 直接改 scrollTop/scrollLeft 最可靠，弱 CPU 上也不会卡顿。
+  if (axis === 'y') {
+    container.scrollTop += delta;
+  } else {
+    container.scrollLeft += delta;
+  }
+}
+
+function getViewportBounds(container: HTMLElement) {
+  const isRoot =
+    container === document.body ||
+    container === document.documentElement ||
+    container === document.scrollingElement;
+  if (isRoot) {
+    return {
+      top: 0,
+      bottom: window.innerHeight,
+      left: 0,
+      right: window.innerWidth,
+    };
+  }
+  const rect = container.getBoundingClientRect();
+  return {
+    top: Math.max(rect.top, 0),
+    bottom: Math.min(rect.bottom, window.innerHeight),
+    left: Math.max(rect.left, 0),
+    right: Math.min(rect.right, window.innerWidth),
+  };
+}
+
+function scrollElementIntoSafeArea(element: HTMLElement) {
+  const horizontal = getScrollContainer(element, 'x');
+  if (horizontal) {
+    const bounds = getViewportBounds(horizontal);
+    const rect = element.getBoundingClientRect();
+    const padding = 16;
+    if (rect.left < bounds.left + padding) {
+      scrollContainerBy(horizontal, 'x', rect.left - bounds.left - padding);
+    } else if (rect.right > bounds.right - padding) {
+      scrollContainerBy(horizontal, 'x', rect.right - bounds.right + padding);
+    }
+  }
+
+  const vertical = getScrollContainer(element, 'y');
+  if (!vertical) return;
+  const bounds = getViewportBounds(vertical);
+  const header = document.querySelector('header');
+  const headerBottom = header ? header.getBoundingClientRect().bottom : 0;
+  const safeTop = Math.max(bounds.top, headerBottom) + 24;
+  const safeBottom = bounds.bottom - 96;
+  const rect = element.getBoundingClientRect();
+
+  if (rect.top < safeTop) {
+    scrollContainerBy(vertical, 'y', rect.top - safeTop);
+  } else if (rect.bottom > safeBottom) {
+    // 元素比安全区还高时优先保证顶部可见
+    const delta = Math.min(rect.bottom - safeBottom, rect.top - safeTop);
+    scrollContainerBy(vertical, 'y', delta);
+  }
+}
+
+// 方向上已经没有可聚焦的元素时，继续滚动页面，让底部（或顶部）剩余内容露出来。
+function scrollPageWithoutFocusMove(
+  active: HTMLElement,
+  direction: 'up' | 'down'
+) {
+  const vertical = getScrollContainer(active, 'y');
+  if (!vertical) return;
+  const step = Math.round(window.innerHeight * 0.5);
+  scrollContainerBy(vertical, 'y', direction === 'down' ? step : -step);
+}
+
 function focusElement(element: HTMLElement) {
   element.focus({ preventScroll: true });
 
@@ -240,27 +338,18 @@ function focusElement(element: HTMLElement) {
     )
   );
 
-  // 播放页浮层是 fixed/absolute，不能 scrollIntoView，否则会把全屏播放器滚出视口。
+  // 播放页浮层是 fixed/absolute，不能滚动页面，否则会把全屏播放器滚出视口。
   if (!isInFixedChrome) {
-    element.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: 'smooth',
-    });
-    window.requestAnimationFrame(() => {
-      const rect = element.getBoundingClientRect();
-      const header = document.querySelector('header');
-      const safeTop = header ? header.getBoundingClientRect().bottom + 24 : 24;
-      const safeBottom = window.innerHeight - 96;
-
-      if (rect.top < safeTop) {
-        window.scrollBy({ top: rect.top - safeTop, behavior: 'smooth' });
-      } else if (rect.bottom > safeBottom) {
-        window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'smooth' });
-      }
-    });
+    scrollElementIntoSafeArea(element);
   } else {
     scrollIntoScrollableParent(element);
+    // 回到顶部导航时把页面也滚回顶部，标题和第一行内容一起露出来
+    if (element.closest('header')) {
+      const vertical = getScrollContainer(element, 'y');
+      if (vertical && vertical.scrollTop > 0) {
+        scrollContainerBy(vertical, 'y', -vertical.scrollTop);
+      }
+    }
   }
 }
 
@@ -380,6 +469,9 @@ function moveSpatialFocus(
     );
     if (contentCandidates.length > 0) {
       eligibleCandidates = contentCandidates;
+    } else if (focusNearestTopNavigationElement(active)) {
+      // 上方只剩顶部导航时回到当前页面对应的标签，而不是按距离落到最左边
+      return;
     }
   }
 
@@ -394,7 +486,11 @@ function moveSpatialFocus(
     null
   );
 
-  if (best) focusElement(best.element);
+  if (best) {
+    focusElement(best.element);
+  } else if (direction === 'up' || direction === 'down') {
+    scrollPageWithoutFocusMove(active, direction);
+  }
 }
 
 function activateFocused() {
