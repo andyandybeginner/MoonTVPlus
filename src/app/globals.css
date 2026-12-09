@@ -326,8 +326,9 @@ div[data-media-provider] video {
   background-color: #065f46;
 }
 
+/* 不要在这些选择器列表里加 :focus-visible：Chrome 86 之前不认识它，会把整条规则丢掉，
+   旧电视上焦点框就不显示了。:focus 已经覆盖了 :focus-visible 的情况。 */
 .tv-focusable:focus,
-.tv-focusable:focus-visible,
 .tv-focused {
   outline: 3px solid #ededed !important;
   outline-offset: 4px;
@@ -337,7 +338,6 @@ div[data-media-provider] video {
 
 /* 白底卡片（如二维码）聚焦时保持原本的浅色扫码区域。 */
 .tv-focusable.tv-focusable-light:focus,
-.tv-focusable.tv-focusable-light:focus-visible,
 .tv-focusable.tv-focusable-light.tv-focused {
   background-color: #ffffff !important;
   color: #0f172a !important;
@@ -346,7 +346,6 @@ div[data-media-provider] video {
 @media (prefers-reduced-motion: reduce) {
   .tv-focusable,
   .tv-focusable:focus,
-  .tv-focusable:focus-visible,
   .tv-focused {
     transition: none;
   }

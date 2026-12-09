@@ -1,0 +1,19 @@
+/*
+ * 旧电视内核兼容（例如小米电视 Android 9 自带的 Chrome 66）。
+ *
+ * Tailwind 的基础样式（preflight）用了 :where()，Chrome 88 之前不认识，
+ * 浏览器会把整条规则丢掉。这里用旧内核认识的写法补回电视页面用得到的几条。
+ * 新浏览器里这些规则与 preflight 效果相同。
+ *
+ * 只用元素选择器和低优先级写法，避免压过页面上的 Tailwind 工具类。
+ */
+
+button {
+  -webkit-appearance: button;
+  background-color: transparent;
+  background-image: none;
+}
+
+[hidden] {
+  display: none;
+}
